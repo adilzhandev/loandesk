@@ -41,19 +41,19 @@ Available after returns 7
 
 ## Part A answers
 
-**A1.** Each goroutine writes only its own element `fees[i]`, and different elements are different memory locations. `main` reads the slice only after `wg.Wait()`, so no read overlaps a write.
+**A1.** Every goroutine has its own index, so no two of them touch the same `fees[i]`. `main` only looks at the slice after `wg.Wait()`, when all the writes are done.
 
-**A2.** One goroutine sends the IDs one by one and one goroutine receives them, so they arrive in the order they were sent. With two workers, either one can finish first, so the order of results depends on the scheduler.
+**A2.** There is only one sender and one receiver, so the IDs come out in the same order they went in. With two workers we don't know who finishes first, so the results can get mixed up.
 
-**A3.** The program stops with a deadlock. The buffer already holds two values, so the third send blocks, and `main` is the only goroutine, so nobody can receive.
+**A3.** The program crashes with a deadlock. The buffer has room for two values and both places are taken, so the third send waits for someone to receive. But `main` is the only goroutine, and it is the one waiting.
 
 ```
 fatal error: all goroutines are asleep - deadlock!
 ```
 
-**A4.** It prints only 42 and 7 and then stops at 0. This is wrong because 0 is a real book ID in this catalog; only `ok == false` means that the channel is closed and empty.
+**A4.** It prints 42 and 7, then stops, because the next ID is 0. But book 0 is a real book here, so we lose it and everything after it. `ok` tells us the channel is closed, the value 0 doesn't.
 
-**A5.** If `main` is receiving while `done` is closed, both cases of the `select` are ready and Go picks one at random, so the producer may send again. `main` drains the channel so that it sees it close, which happens only when the producer returns.
+**A5.** When `done` is closed and `main` is also ready to receive, `select` can pick either case, so one more number may still get through. `main` keeps reading until the channel is closed because that is how it knows the producer has really finished.
 
 **A6.** First three lines of the race report:
 
@@ -63,19 +63,19 @@ WARNING: DATA RACE
 Read at 0x00c000018128 by goroutine 9:
 ```
 
-The result 20000 is only luck, because two goroutines change `n` without synchronization. `n++` is a read, an add and a write: worker 1 reads 5, worker 2 reads 5, worker 1 writes 6, worker 2 writes 6. Two increments happened, but `n` grew by one.
+Getting 20000 is just luck. `n++` is really three steps: read, add, write. Say `n` is 5: both workers read 5, both add one, and both write 6. We counted twice, but `n` only went up by one.
 
 ## Design answers
 
-1. `feed` closes `jobs`, the coordinator goroutine in `Run` closes `results`, and the coordinator goroutine in `Simulate` closes the outcomes channel. A worker cannot close `results` because other workers may still be sending, and a send on a closed channel panics.
+1. `feed` closes `jobs`. `results` is closed by the goroutine in `Run` that waits for everyone, and the outcomes channel is closed by the same kind of goroutine in `Simulate`. A worker can't close `results`, because it doesn't know if the others are done. If another worker sends after that, the program panics.
 
-2. If nobody reads `results`, the workers would block forever on `results <- r`. Then `wg.Wait()` would never return, `results` would never be closed, and the goroutines would leak.
+2. If nobody is reading, the workers get stuck on `results <- r` forever. Then `wg.Wait()` never finishes, `results` never closes, and we have leaked goroutines.
 
-3. The cancelled run stops at a random point, so its count is partial and can differ each time. It is not the number of available books, so printing it would be misleading.
+3. We stop it halfway, so the count depends on how far it got, and it can be different every time. It would look like a real answer, but it isn't one.
 
-4. The mutex protects the `loans` map. If the check and the update used two separate locks, two members could both see that a book is free and then both borrow it.
+4. It protects the `loans` map. If we checked under one lock and updated under another, two members could both see the book as free in between, and both would take it.
 
-5. Prediction: 8 books are available instead of 7, so 8 attempts succeed and 3 × 12 − 8 = 28 are rejected. Running with 1 and with 8 workers gives the same output, and these lines change:
+5. My prediction: one more book is free, so 8 instead of 7. Then 8 borrows succeed and 3 × 12 − 8 = 28 fail. With 1 and with 8 workers the output is the same, and these lines are different from before:
 
    ```
    Sequential 8
@@ -85,4 +85,4 @@ The result 20000 is only luck, because two goroutines change `n` without synchro
    Available after returns 8
    ```
 
-   `Records 12` and `Available after simulation 0` stay the same. Inside the program, the number of goroutines, which worker checks which book, the order of results and which member gets each book can change. The totals do not depend on that order.
+   `Records 12` and `Available after simulation 0` don't change. Inside, 8 workers means more goroutines, a different split of the books and a different order of results. Which member gets which book can also change from run to run. The totals stay the same because the order doesn't matter for adding.
