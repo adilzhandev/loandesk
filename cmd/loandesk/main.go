@@ -10,12 +10,22 @@ import (
 )
 
 func main() {
-	file := flag.String("file", "books.csv", "catalog file")
-	workers := flag.Int("workers", 4, "number of workers")
-	members := flag.Int("members", 3, "number of members")
-	flag.Parse()
+	flags := flag.NewFlagSet("loandesk", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	file := flags.String("file", "books.csv", "catalog file")
+	workers := flags.Int("workers", 4, "number of workers")
+	members := flags.Int("members", 3, "number of members")
 
-	if err := run(os.Stdout, *file, *workers, *members); err != nil {
+	err := flags.Parse(os.Args[1:])
+	if err == flag.ErrHelp {
+		flags.SetOutput(os.Stdout)
+		flags.PrintDefaults()
+		return
+	}
+	if err == nil {
+		err = run(os.Stdout, *file, *workers, *members)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "loandesk:", err)
 		os.Exit(1)
 	}
